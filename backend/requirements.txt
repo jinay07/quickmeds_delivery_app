@@ -1,0 +1,11 @@
+fastapi==0.111.0
+uvicorn==0.29.0
+python-multipart==0.0.9
+deepface==0.0.90
+pyzbar==0.1.9
+opencv-python==4.9.0.80
+thefuzz==0.22.1
+pymupdf==1.24.4
+Pillow==10.3.0
+pyaadhaar==2.0.1
+firebase-admin==6.5.0
