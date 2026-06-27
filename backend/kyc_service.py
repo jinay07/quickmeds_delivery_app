@@ -1,4 +1,6 @@
 import os
+from dotenv import load_dotenv
+load_dotenv()  # Loads CLOUDINARY_* and any other vars from .env file
 from fastapi import FastAPI, UploadFile, Form, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from deepface import DeepFace
@@ -15,6 +17,18 @@ from datetime import datetime
 import firebase_admin
 from firebase_admin import credentials, messaging
 from pydantic import BaseModel
+import cloudinary
+import cloudinary.uploader
+
+# ── Cloudinary Configuration ─────────────────────────────────────────────────
+# Set these environment variables before running:
+#   CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET
+cloudinary.config(
+    cloud_name=os.environ.get("CLOUDINARY_CLOUD_NAME", ""),
+    api_key=os.environ.get("CLOUDINARY_API_KEY", ""),
+    api_secret=os.environ.get("CLOUDINARY_API_SECRET", ""),
+    secure=True
+)
 
 app = FastAPI(title="GeoSense KYC Backend")
 
@@ -354,6 +368,43 @@ async def send_topic(req: TopicMessage):
     except Exception as e:
         print('Error sending topic message:', str(e))
         return {"success": False, "error": str(e)}
+
+
+# ── Image Upload via Cloudinary ──────────────────────────────────────────────
+@app.post("/api/upload-image")
+async def upload_image(file: UploadFile, folder: Optional[str] = Form("delivery_kyc")):
+    """
+    Accepts an image file, uploads it to Cloudinary, and returns a secure URL.
+    This is used by the delivery partner registration flow to store KYC documents
+    without requiring Firebase Storage (which needs a paid Blaze plan).
+    """
+    try:
+        if not cloudinary.config().cloud_name:
+            raise HTTPException(status_code=500, detail="Cloudinary is not configured on the server. Set CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET environment variables.")
+
+        contents = await file.read()
+
+        # Upload to Cloudinary using the raw bytes
+        result = cloudinary.uploader.upload(
+            contents,
+            folder=folder,
+            resource_type="image",
+            format="jpg",
+            quality="auto:good",  # Auto-compress without visible quality loss
+        )
+
+        secure_url = result.get("secure_url")
+        public_id = result.get("public_id")
+        print(f"[Cloudinary] Uploaded: {public_id} → {secure_url}")
+
+        return {"success": True, "url": secure_url, "public_id": public_id}
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"[ERROR] Cloudinary upload failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Image upload failed: {str(e)}")
+
 
 if __name__ == "__main__":
     import uvicorn

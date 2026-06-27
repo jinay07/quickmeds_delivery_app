@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
@@ -7,7 +7,7 @@ import {
   sendPasswordResetEmail,
   User
 } from 'firebase/auth';
-import { doc, setDoc, getDoc } from 'firebase/firestore';
+import { doc, setDoc, getDoc, onSnapshot } from 'firebase/firestore';
 import { auth, db } from '../services/firebase';
 
 export interface AuthContextType {
@@ -35,7 +35,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [userData, setUserData] = useState<any>(null);
   const [loading, setLoading] = useState<boolean>(true);
 
+  // Use a ref to prevent race condition during signup
+  const isRegistering = useRef(false);
+
   async function signup(email: string, password: string, partnerData: any) {
+    isRegistering.current = true;
     try {
       const userCredential = await createUserWithEmailAndPassword(auth, email, password);
       const user = userCredential.user;
@@ -55,15 +59,47 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         updatedAt: new Date().toISOString()
       });
 
+      isRegistering.current = false;
       return { success: true, user };
     } catch (error: any) {
+      if (error.code === 'auth/email-already-in-use') {
+        try {
+          // Attempt to authenticate with existing account (e.g. if they are already a Customer)
+          const userCredential = await signInWithEmailAndPassword(auth, email, password);
+          const user = userCredential.user;
+
+          // Create the delivery partner document for this existing user
+          await setDoc(doc(db, "deliveryPartners", user.uid), {
+            ...partnerData,
+            email: email,
+            role: "delivery_partner",
+            approvalStatus: "pending",
+            isOnline: false,
+            totalDeliveries: 0,
+            averageRating: 0,
+            userId: user.uid,
+            isDeleted: false,
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString()
+          });
+
+          isRegistering.current = false;
+          return { success: true, user };
+        } catch (loginError: any) {
+          isRegistering.current = false;
+          return { 
+            success: false, 
+            error: "This email is already registered as a Customer. Please use your exact Customer account password to register as a Partner, or use a different email." 
+          };
+        }
+      }
+
+      isRegistering.current = false;
       let errorMessage = error.message;
       if (errorMessage.startsWith('Firebase: ')) {
         errorMessage = errorMessage.replace('Firebase: ', '').split(' (auth/')[0];
       }
-      if (error.code === 'auth/email-already-in-use') {
-        errorMessage = 'This email is already registered. Please use a different email or login.';
-      } else if (error.code === 'auth/weak-password') {
+      if (error.code === 'auth/weak-password') {
         errorMessage = 'Password is too weak. Please use a stronger password.';
       }
       return { success: false, error: errorMessage };
@@ -111,25 +147,40 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let isMounted = true;
+    let unsubscribeSnapshot: (() => void) | undefined;
 
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       if (!isMounted) return;
+
+      // Clean up previous snapshot listener if it exists
+      if (unsubscribeSnapshot) {
+        unsubscribeSnapshot();
+        unsubscribeSnapshot = undefined;
+      }
 
       setCurrentUser(user);
       if (user) {
         try {
           const docRef = doc(db, "deliveryPartners", user.uid);
-          const docSnap = await getDoc(docRef);
-          if (docSnap.exists()) {
-            setUserData(docSnap.data());
-          } else {
-            // Not a partner, sign them out
-            await signOut(auth);
-            setCurrentUser(null);
-            setUserData(null);
-          }
+          // Use onSnapshot to get real-time updates (like admin approval)
+          unsubscribeSnapshot = onSnapshot(docRef, async (docSnap) => {
+            if (docSnap.exists()) {
+              setUserData(docSnap.data());
+            } else {
+              if (!isRegistering.current) {
+                await signOut(auth);
+                setCurrentUser(null);
+                setUserData(null);
+              }
+            }
+          }, (err) => {
+            console.error("Error listening to user data", err);
+          });
         } catch (err) {
-          console.error("Error getting user data", err);
+          console.error("Error setting up user listener", err);
+          await signOut(auth);
+          setCurrentUser(null);
+          setUserData(null);
         }
       } else {
         setUserData(null);
@@ -139,6 +190,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     return () => {
       isMounted = false;
+      if (unsubscribeSnapshot) unsubscribeSnapshot();
       unsubscribe();
     };
   }, []);

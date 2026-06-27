@@ -5,8 +5,16 @@ import Colors from '../../constants/Colors';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../contexts/AuthContext';
 
+import { useRouter } from 'expo-router';
+
 export default function Pending() {
   const { signOutUser } = useAuth();
+  const router = useRouter();
+
+  const handleSignOut = async () => {
+    await signOutUser();
+    router.replace('/auth');
+  };
 
   return (
     <SafeAreaView style={styles.container}>
@@ -18,7 +26,7 @@ export default function Pending() {
           You will be notified once you are approved to start delivering!
         </Text>
       </View>
-      <TouchableOpacity style={styles.button} onPress={signOutUser}>
+      <TouchableOpacity style={styles.button} onPress={handleSignOut}>
         <Text style={styles.buttonText}>Sign Out</Text>
       </TouchableOpacity>
     </SafeAreaView>

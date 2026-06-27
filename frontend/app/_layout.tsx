@@ -1,7 +1,7 @@
 import React, { useEffect, useState, ReactNode, Component } from 'react';
 import { StatusBar as RNStatusBar, View, Text, TouchableOpacity, LogBox } from 'react-native';
 import { useFonts } from 'expo-font';
-import { Stack } from 'expo-router';
+import { Stack, useRouter, useSegments } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from '../contexts/AuthContext';
@@ -98,7 +98,39 @@ class CustomErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySta
 
 // Define a simple stack layout
 function RootLayoutNav() {
-  const { currentUser } = useAuth();
+  const { currentUser, userData, loading } = useAuth();
+  const segments = useSegments();
+  const router = useRouter();
+
+  useEffect(() => {
+    if (loading) return;
+
+    const inAuthGroup = segments[0] === 'auth';
+
+    if (!currentUser) {
+      if (!inAuthGroup) {
+        router.replace('/auth');
+      }
+    } else {
+      if (!userData) return; // Wait for userData to load
+      
+      if (userData.approvalStatus === 'pending') {
+        if (segments.join('/') !== 'auth/pending') {
+          router.replace('/auth/pending');
+        }
+      } else if (userData.approvalStatus === 'rejected' || userData.approvalStatus === 'suspended') {
+        if (segments.join('/') !== 'auth/rejected') {
+          router.replace('/auth/rejected');
+        }
+      } else {
+        // Treat as approved if 'approved' or missing.
+        // Only redirect to tabs if they are coming from auth or root
+        if (segments[0] === 'auth' || !segments[0]) {
+          router.replace('/(tabs)');
+        }
+      }
+    }
+  }, [currentUser, userData, loading, segments]);
 
   useEffect(() => {
     (async () => {
@@ -110,7 +142,7 @@ function RootLayoutNav() {
       if (status === 'granted') {
         try {
           const location = await Location.getCurrentPositionAsync({});
-          if (currentUser) {
+          if (currentUser && userData) {
             const userRef = doc(db, 'deliveryPartners', currentUser.uid);
             await setDoc(userRef, {
               location: new GeoPoint(location.coords.latitude, location.coords.longitude)
@@ -125,7 +157,7 @@ function RootLayoutNav() {
         }
       }
     })();
-  }, [currentUser]);
+  }, [currentUser, userData]);
 
   return (
     <Stack screenOptions={{ headerShown: false }}>

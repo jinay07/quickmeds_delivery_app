@@ -1,182 +1,301 @@
-import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Alert } from 'react-native';
-import Colors from '../../constants/Colors';
-import { useAuth } from '../../contexts/AuthContext';
-import { Ionicons } from '@expo/vector-icons';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import React from "react";
+import {
+    View,
+    Text,
+    TouchableOpacity,
+    StyleSheet,
+    Dimensions,
+    Platform,
+    ScrollView,
+    Alert
+} from 'react-native';
+import MaterialIcons from "@expo/vector-icons/MaterialIcons";
+import FontAwesome from "@expo/vector-icons/FontAwesome";
+import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
+import { useRouter } from "expo-router";
+import { doc, updateDoc } from "firebase/firestore";
+import { deleteUser } from "firebase/auth";
+import { db, auth } from '../../services/firebase';
+import { useAuth } from "../../contexts/AuthContext";
 
-export default function Profile() {
-  const { userData, signOutUser } = useAuth();
+const { width } = Dimensions.get("window");
+// Scale factors based on screen size
+const scale = width / 375; // Using iPhone 8 as base width
+const normalize = (size: number) => Math.round(scale * size);
+
+export default function ProfileMain() {
+  const router = useRouter();
+  const { currentUser, userData, signOutUser } = useAuth();
+  
+  const name = userData?.name || 'Partner';
+  const mobile = userData?.mobile || 'No Mobile';
 
   const handleLogout = () => {
     Alert.alert(
-      "Sign Out",
-      "Are you sure you want to sign out?",
+      "Logout",
+      "Are you sure you want to logout?",
       [
-        { text: "Cancel", style: "cancel" },
-        { text: "Sign Out", style: "destructive", onPress: signOutUser }
+        {
+          text: "Cancel",
+          style: "cancel"
+        },
+        {
+          text: "Logout",
+          onPress: async () => {
+            const success = await signOutUser();
+            if (success) {
+              router.replace('/auth');
+            }
+          }
+        }
       ]
     );
   };
 
-  const renderProfileItem = (icon: any, title: string, value: string | undefined) => (
-    <View style={styles.profileItem}>
-      <View style={styles.profileItemLeft}>
-        <Ionicons name={icon} size={22} color={Colors.grey2} />
-        <Text style={styles.profileItemTitle}>{title}</Text>
-      </View>
-      <Text style={styles.profileItemValue}>{value || 'N/A'}</Text>
-    </View>
-  );
+  const handleDeleteProfile = () => {
+    Alert.alert(
+      "Delete Profile",
+      "Are you absolutely sure you want to delete your profile? This action cannot be undone.",
+      [
+        {
+          text: "Cancel",
+          style: "cancel"
+        },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: async () => {
+            try {
+              if (currentUser) {
+                const uid = currentUser.uid;
+                
+                // Anonymize user document instead of deleting it
+                const userRef = doc(db, "deliveryPartners", uid);
+                await updateDoc(userRef, {
+                  isDeleted: true,
+                  deletedAt: new Date().toISOString(),
+                  name: "Deleted Partner",
+                  email: null,
+                  phone: null,
+                  mobile: null,
+                  approvalStatus: "deleted"
+                });
+                
+                // Delete authentication profile
+                if (auth.currentUser) {
+                  await deleteUser(auth.currentUser);
+                }
+                
+                // Sign out context
+                await signOutUser();
+                router.replace('/auth');
+              }
+            } catch (error) {
+              console.error("Error deleting profile:", error);
+              Alert.alert(
+                "Error",
+                "Could not delete profile. For security reasons, you may need to log out and log back in before deleting your account."
+              );
+            }
+          }
+        }
+      ]
+    );
+  };
 
   return (
-    <View style={styles.container}>
-      <ScrollView contentContainerStyle={styles.scrollContent}>
-        
-        <View style={styles.headerCard}>
-          <View style={styles.avatarContainer}>
-            <Ionicons name="person" size={40} color={Colors.primary} />
+    <SafeAreaView 
+      edges={['top', 'left', 'right']} 
+      style={[styles.safeArea, Platform.OS === 'android' && { paddingTop: normalize(20) }]}
+    >
+      {/* Name Field Section */}
+      <View style={[styles.header, Platform.OS === 'android' && styles.androidHeader]}>
+        <View style={{ flexDirection: "row", justifyContent: "space-between", width: "100%" }}>
+          <View>
+            <Text style={styles.headerName}>{name}</Text>
+            <View style={{ flexDirection: "row", alignItems: "center" }}>
+              <View style={{ width: normalize(7), height: normalize(7), borderRadius: normalize(5), backgroundColor: "#2fd0a4", marginRight: normalize(8), marginTop: normalize(5) }}></View>
+              <Text style={styles.headerMobile}>{mobile}</Text>
+            </View>
           </View>
-          <Text style={styles.name}>{userData?.name || 'Partner'}</Text>
-          <View style={styles.ratingBadge}>
-            <Ionicons name="star" size={14} color="#FF9800" />
-            <Text style={styles.ratingText}>
-              {userData?.averageRating ? userData.averageRating.toFixed(1) : 'New'}
-            </Text>
-          </View>
+          <TouchableOpacity onPress={() => router.navigate("/profile/EditProfile")}>
+            <Text style={styles.headerEdit}>Edit</Text>
+          </TouchableOpacity>
         </View>
+      </View>
 
-        <Text style={styles.sectionTitle}>Personal Info</Text>
-        <View style={styles.infoCard}>
-          {renderProfileItem('mail-outline', 'Email', userData?.email)}
-          <View style={styles.divider} />
-          {renderProfileItem('call-outline', 'Mobile', userData?.mobile)}
-          <View style={styles.divider} />
-          {renderProfileItem('card-outline', 'Aadhaar', userData?.aadhaarNumber?.replace(/.(?=.{4})/g, 'x'))}
+      {/* Options List */}
+      <ScrollView
+        contentContainerStyle={[
+          styles.container,
+          { paddingTop: 0 },
+        ]}
+      >
+        <Option
+          icon={<MaterialCommunityIcons name="wallet" size={normalize(27)} color="#2fd0a4" />}
+          text="Partner Wallet"
+          onPress={() => router.navigate("/profile/Wallet")}
+        />
+        <Option
+          icon={<MaterialIcons name="two-wheeler" size={normalize(27)} color="#2fd0a4" />}
+          text="Vehicle Information"
+          onPress={() => router.navigate("/profile/VehicleInfo")}
+        />
+        <Option
+          icon={<MaterialIcons name="star" size={normalize(28)} color="#2fd0a4" />}
+          text="My Ratings"
+          onPress={() => router.navigate("/profile/Ratings")}
+        />
+        <Option
+          icon={<MaterialIcons name="notifications" size={normalize(29)} color="#2fd0a4" />}
+          text="Notifications"
+          onPress={() => router.navigate("/profile/Notifications")}
+        />
+        <Option
+          icon={<MaterialIcons name="headset-mic" size={normalize(26)} color="#2fd0a4" />}
+          text="Partner Support"
+          onPress={() => router.navigate("/profile/Support")}
+        />
+        <Option
+          icon={<FontAwesome name="file-text-o" size={normalize(24)} color="#2fd0a4" />}
+          text="Legal & Terms"
+          onPress={() => router.navigate("/profile/Legal")}
+        />
+        <Option
+          icon={
+            <View style={{ flexDirection: "row" }}>
+              <MaterialIcons name="person" size={normalize(29)} color="#2fd0a4" />
+              <MaterialIcons
+                name="close"
+                size={normalize(20)}
+                color="#fc7f7b"
+                style={{ position: "absolute", right: -4, bottom: -4 }}
+              />
+            </View>
+          }
+          text="Delete Profile"
+          showArrow={false}
+          onPress={handleDeleteProfile}
+        />
+
+        {/* Log Out Row */}
+        <View style={styles.logoutRow}>
+          <TouchableOpacity onPress={handleLogout}>
+            <Text style={styles.logoutText}>Log Out</Text>
+          </TouchableOpacity>
+          <Text style={styles.versionText}>v 1.00.0</Text>
         </View>
-
-        <Text style={styles.sectionTitle}>Vehicle Info</Text>
-        <View style={styles.infoCard}>
-          {renderProfileItem('bicycle-outline', 'Type', userData?.vehicleType)}
-          {userData?.vehicleType !== 'Bicycle' && (
-            <>
-              <View style={styles.divider} />
-              {renderProfileItem('car-sport-outline', 'Registration', userData?.vehicleNumber)}
-            </>
-          )}
-        </View>
-
-        <TouchableOpacity style={styles.logoutButton} onPress={handleLogout}>
-          <Ionicons name="log-out-outline" size={20} color={Colors.error} style={styles.logoutIcon} />
-          <Text style={styles.logoutText}>Sign Out</Text>
-        </TouchableOpacity>
-
       </ScrollView>
-    </View>
+    </SafeAreaView>
+  );
+}
+
+function Option({ icon, text, showArrow = true, onPress }: any) {
+  return (
+    <TouchableOpacity
+      style={[styles.option, { paddingVertical: normalize(18) }]}
+      activeOpacity={0.7}
+      onPress={onPress}
+    >
+      <View style={styles.optionContent}>
+        <View style={styles.iconContainer}>{icon}</View>
+        <Text style={styles.optionText}>{text}</Text>
+      </View>
+      {showArrow && (
+        <MaterialIcons name="keyboard-arrow-right" size={normalize(24)} color="#646b70" />
+      )}
+    </TouchableOpacity>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  safeArea: {
     flex: 1,
-    backgroundColor: '#F9FAFB',
+    backgroundColor: "#fff"
   },
-  scrollContent: {
-    padding: 20,
-    paddingBottom: 40,
+  container: {
+    backgroundColor: "#fff",
+    flexGrow: 1
   },
-  headerCard: {
-    alignItems: 'center',
-    marginBottom: 32,
-    paddingTop: 10,
+  header: {
+    flexDirection: "column",
+    alignItems: "flex-start",
+    paddingHorizontal: normalize(20),
+    paddingVertical: normalize(15),
+    borderBottomWidth: 1,
+    borderBottomColor: "#eee",
+    backgroundColor: "#fff"
   },
-  avatarContainer: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    backgroundColor: Colors.primary + '15',
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 16,
+  androidHeader: {
+    paddingTop: normalize(25),
+    marginTop: normalize(10)
   },
-  name: {
-    fontFamily: 'sora_sbold',
-    fontSize: 22,
-    color: Colors.textDark,
-    marginBottom: 8,
+  headerName: {
+    fontSize: normalize(18),
+    fontWeight: Platform.OS === 'android' ? '500' : '600',
+    color: "#333"
   },
-  ratingBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FFF4E5',
-    paddingHorizontal: 12,
-    paddingVertical: 4,
-    borderRadius: 20,
+  headerMobile: {
+    fontSize: normalize(16),
+    color: "#333",
+    fontWeight: Platform.OS === 'android' ? '400' : 'normal',
+    marginTop: normalize(5)
   },
-  ratingText: {
-    fontFamily: 'sora_sbold',
-    fontSize: 14,
-    color: '#FF9800',
-    marginLeft: 4,
+  headerEdit: {
+    fontSize: normalize(16),
+    color: "#646b70",
+    fontWeight: Platform.OS === 'android' ? '400' : 'normal',
+    marginTop: normalize(10),
+    alignSelf: 'center'
   },
-  sectionTitle: {
-    fontFamily: 'sora_sbold',
-    fontSize: 16,
-    color: Colors.textDark,
-    marginBottom: 12,
-    marginLeft: 4,
+  option: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingVertical: normalize(15),
+    paddingHorizontal: normalize(20),
+    borderBottomWidth: 1,
+    borderBottomColor: "#eee",
+    backgroundColor: "#ffffff",
+    minHeight: normalize(60)
   },
-  infoCard: {
-    backgroundColor: 'white',
-    borderRadius: 12,
-    padding: 16,
-    marginBottom: 24,
-    elevation: 2,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 2,
+  optionContent: {
+    flexDirection: "row",
+    alignItems: "center",
+    flex: 1
   },
-  profileItem: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 8,
+  iconContainer: {
+    width: normalize(32),
+    alignItems: "center",
+    justifyContent: "center"
   },
-  profileItemLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  optionText: {
+    fontSize: normalize(16),
+    color: "#646b70",
+    fontWeight: Platform.OS === 'android' ? '400' : 'normal',
+    marginLeft: normalize(12),
+    flex: 1
   },
-  profileItemTitle: {
-    fontFamily: 'sora',
-    fontSize: 14,
-    color: Colors.textLight,
-    marginLeft: 12,
-  },
-  profileItemValue: {
-    fontFamily: 'sora_sbold',
-    fontSize: 14,
-    color: Colors.textDark,
-  },
-  divider: {
-    height: 1,
-    backgroundColor: Colors.grey,
-    marginVertical: 8,
-  },
-  logoutButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#FEE2E2',
-    paddingVertical: 16,
-    borderRadius: 12,
-    marginTop: 8,
-  },
-  logoutIcon: {
-    marginRight: 8,
+  logoutRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    paddingVertical: normalize(20),
+    paddingHorizontal: normalize(20),
+    marginTop: 0,
+    backgroundColor: "#FAFAFA"
   },
   logoutText: {
-    fontFamily: 'sora_sbold',
-    fontSize: 16,
-    color: Colors.error,
+    color: "#b4b4b4",
+    fontSize: normalize(16),
+    fontWeight: Platform.OS === 'android' ? '500' : '600'
   },
+  versionText: {
+    color: "#b4b4b4",
+    fontSize: normalize(12),
+    fontWeight: Platform.OS === 'android' ? '500' : '600',
+    flexShrink: 0,
+    minWidth: normalize(60)
+  }
 });

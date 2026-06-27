@@ -14,7 +14,7 @@ export default function Earnings() {
   const totalEarnings = totalDeliveries * standardFee;
 
   return (
-    <View style={styles.container}>
+    <SafeAreaView edges={['top', 'left', 'right']} style={styles.container}>
       <ScrollView contentContainerStyle={styles.scrollContent}>
         
         <View style={styles.balanceCard}>
@@ -34,14 +34,14 @@ export default function Earnings() {
         </View>
 
       </ScrollView>
-    </View>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F9FAFB',
+    backgroundColor: '#fff',
   },
   scrollContent: {
     padding: 20,

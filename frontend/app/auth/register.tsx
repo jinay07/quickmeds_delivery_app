@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, KeyboardAvoidingView, Platform, Alert, ActivityIndicator } from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, KeyboardAvoidingView, Platform, Alert, ActivityIndicator, Modal, TouchableWithoutFeedback } from 'react-native';
 import { useAuth } from '../../contexts/AuthContext';
 import { useRouter } from 'expo-router';
 import Colors from '../../constants/Colors';
@@ -7,7 +7,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import BackButton from '../../components/BackButton';
 import { GSUploadField } from '../../components/ui/GSUploadField';
-import { KYCService } from '../../services/kyc';
+import { KYCService, BACKEND_URL } from '../../services/kyc';
+import DateTimePicker from '@react-native-community/datetimepicker';
+import { db } from '../../services/firebase';
+import { collection, addDoc, updateDoc, doc } from 'firebase/firestore';
 
 export default function Register() {
   const [formData, setFormData] = useState({
@@ -16,11 +19,15 @@ export default function Register() {
     password: '',
     confirmPassword: '',
     mobile: '',
-    aadhaarNumber: '',
+    dob: '',
+    gender: 'Male', // default
     vehicleType: 'Bike', // default
     vehicleNumber: '',
   });
+  const [showDatePicker, setShowDatePicker] = useState(false);
+  const [pendingDate, setPendingDate] = useState<Date>(new Date(2000, 0, 1));
   const [aadhaarCardUri, setAadhaarCardUri] = useState<string | null>(null);
+  const [drivingLicenseUri, setDrivingLicenseUri] = useState<string | null>(null);
   const [profileImageUri, setProfileImageUri] = useState<string | null>(null);
   const [kycStatus, setKycStatus] = useState<string | null>(null);
   
@@ -39,16 +46,31 @@ export default function Register() {
         else if (/[^a-zA-Z\s]/.test(value)) error = 'Name can only contain alphabetic characters and spaces.';
         else if (value.trim().length < 2) error = 'Name must be at least 2 characters long.';
         break;
+      case 'dob':
+        if (!value) {
+          error = 'Date of Birth is required.';
+        } else if (!/^(0[1-9]|[12][0-9]|3[01])\/(0[1-9]|1[012])\/(19|20)\d\d$/.test(value)) {
+          error = 'Please enter DOB in DD/MM/YYYY format.';
+        } else {
+          const parts = value.split('/');
+          const dobDate = new Date(Number(parts[2]), Number(parts[1]) - 1, Number(parts[0]));
+          const today = new Date();
+          let age = today.getFullYear() - dobDate.getFullYear();
+          const m = today.getMonth() - dobDate.getMonth();
+          if (m < 0 || (m === 0 && today.getDate() < dobDate.getDate())) {
+            age--;
+          }
+          if (age < 18) {
+            error = 'You must be at least 18 years old to apply.';
+          }
+        }
+        break;
       case 'mobile':
         if (!value) error = 'Mobile Number is required.';
         else if (/[^0-9]/.test(value)) error = 'Mobile must contain numbers only.';
         else if (value.trim().length !== 10) error = 'Mobile must be exactly 10 digits.';
         break;
-      case 'aadhaarNumber':
-        if (!value) error = 'Aadhaar Number is required.';
-        else if (/[^0-9]/.test(value)) error = 'Aadhaar must contain numbers only.';
-        else if (value.trim().length !== 12) error = 'Aadhaar must be exactly 12 digits.';
-        break;
+
       case 'email':
         if (!value) error = 'Email is required.';
         else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim())) error = 'Please enter a valid email address.';
@@ -84,7 +106,7 @@ export default function Register() {
 
   const handleRegister = async () => {
     let isValid = true;
-    const keysToValidate = ['name', 'mobile', 'aadhaarNumber', 'email', 'password', 'confirmPassword'];
+    const keysToValidate = ['name', 'dob', 'mobile', 'email', 'password', 'confirmPassword'];
     if (formData.vehicleType !== 'Bicycle') {
       keysToValidate.push('vehicleNumber');
     }
@@ -96,6 +118,10 @@ export default function Register() {
 
     if (!aadhaarCardUri) {
       setErrors((prev: any) => ({ ...prev, aadhaarCardUri: 'Aadhaar Card Photo is required.' }));
+      isValid = false;
+    }
+    if (formData.vehicleType !== 'Bicycle' && !drivingLicenseUri) {
+      setErrors((prev: any) => ({ ...prev, drivingLicenseUri: 'Driving License is required for motorized vehicles.' }));
       isValid = false;
     }
     if (!profileImageUri) {
@@ -111,11 +137,22 @@ export default function Register() {
       setKycStatus('Verifying Aadhaar QR...');
       const aadhaarDetails = await KYCService.scanAndExtractAadhaarQR(
         aadhaarCardUri!,
-        formData.name.trim()
+        formData.name.trim(),
+        formData.dob.trim()
       );
 
       if (!aadhaarDetails.nameMatch) {
         throw new Error('Aadhaar Name Match Failed. Make sure the name exactly matches the Aadhaar card.');
+      }
+      
+      if (aadhaarDetails.dobMatch === false) {
+        throw new Error(`Aadhaar DOB Match Failed. Make sure the DOB exactly matches the Aadhaar card (Aadhaar has: ${aadhaarDetails.dateOfBirth || 'not found'}).`);
+      }
+      
+      const aadhaarGender = (aadhaarDetails.gender || '').toLowerCase().trim();
+      const userGender = formData.gender.toLowerCase();
+      if (aadhaarGender && !aadhaarGender.startsWith(userGender.charAt(0))) {
+        throw new Error(`Aadhaar Gender Match Failed. Aadhaar indicates ${aadhaarDetails.gender || 'Unknown'}, but you selected ${formData.gender}.`);
       }
 
       setKycStatus('Verifying Face Match...');
@@ -124,23 +161,86 @@ export default function Register() {
         throw new Error('Face Verification Failed. Make sure the selfie matches the Aadhaar photo.');
       }
 
-      setKycStatus('Saving Registration...');
+      setKycStatus('Saving Registration & Uploading Documents...');
       
-      // Destructure email and password for auth, pass the rest as partner data
+      // Upload images via our Python backend → Cloudinary (free, no Firebase paid plan needed)
+      const uploadImageToStorage = async (uri: string, folder: string = 'delivery_kyc') => {
+        if (!uri) return null;
+        if (!uri.startsWith('file://') && !uri.startsWith('content://')) return uri; // Already a URL
+
+        const filename = uri.split('/').pop() || 'image.jpg';
+        const match = /\.([a-zA-Z]+)$/.exec(filename);
+        const type = match ? `image/${match[1]}` : 'image/jpeg';
+
+        const formData = new FormData();
+        formData.append('file', { uri, name: filename, type } as any);
+        formData.append('folder', folder);
+
+        const response = await fetch(`${BACKEND_URL}/api/upload-image`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'multipart/form-data' },
+          body: formData,
+        });
+
+        const data = await response.json();
+        if (!data.success || !data.url) {
+          throw new Error(data.detail || 'Image upload to server failed.');
+        }
+        return data.url;
+      };
+
       const { email, password, confirmPassword, ...partnerData } = formData;
-      const finalData = { ...partnerData, aadhaarCardUri, profileImageUri };
+      const initialData = { 
+        ...partnerData, 
+      };
       
-      const result = await signup(email, password, finalData);
+      setKycStatus('Creating Account...');
+      const result = await signup(email, password, initialData);
+
+      if (!result.success) {
+        setLoading(false);
+        setKycStatus(null);
+        Alert.alert('Registration Failed', result.error);
+        return;
+      }
+
+      setKycStatus('Uploading Documents...');
+      const uid = result.user!.uid;
+      
+      const uploadedAadhaar = await uploadImageToStorage(aadhaarCardUri!, `delivery_kyc/${uid}_aadhaar.jpg`);
+      const uploadedProfile = await uploadImageToStorage(profileImageUri!, `delivery_kyc/${uid}_profile.jpg`);
+      let uploadedLicense = null;
+      if (drivingLicenseUri) {
+        uploadedLicense = await uploadImageToStorage(drivingLicenseUri, `delivery_kyc/${uid}_license.jpg`);
+      }
+
+      // Update the partner document with the uploaded URLs
+      await updateDoc(doc(db, 'deliveryPartners', uid), {
+        aadhaarCardUri: uploadedAadhaar,
+        profileImageUri: uploadedProfile,
+        drivingLicenseUri: uploadedLicense
+      });
+
       setLoading(false);
       setKycStatus(null);
 
-      if (!result.success) {
-        Alert.alert('Registration Failed', result.error);
-      } else {
-        Alert.alert('Application Submitted', 'Your application is under review. You will be notified once approved.', [
-          { text: 'OK', onPress: () => router.replace('/auth/pending') }
-        ]);
+      // Create admin notification
+      try {
+        await addDoc(collection(db, 'admin_notifications'), {
+          title: 'New Delivery Partner Application',
+          message: `${formData.name} has submitted a new delivery partner application and is pending approval.`,
+          type: 'partner_registration',
+          isRead: false,
+          timestamp: new Date().toISOString(),
+          partnerId: uid,
+        });
+      } catch (notifErr) {
+        console.warn("Failed to create admin notification:", notifErr);
       }
+
+      Alert.alert('Application Submitted', 'Your application is under review. You will be notified once approved.', [
+        { text: 'OK', onPress: () => router.replace('/auth/pending') }
+      ]);
     } catch (err: any) {
       setLoading(false);
       setKycStatus(null);
@@ -175,6 +275,100 @@ export default function Register() {
           </View>
           {errors.name ? <Text style={styles.errorText}>{errors.name}</Text> : null}
 
+          <TouchableOpacity 
+            style={[styles.inputContainer, errors.dob ? styles.inputError : null]}
+            onPress={() => {
+              const defaultDate = formData.dob 
+                ? new Date(Number(formData.dob.split('/')[2]), Number(formData.dob.split('/')[1]) - 1, Number(formData.dob.split('/')[0]))
+                : new Date(2000, 0, 1);
+              setPendingDate(defaultDate);
+              setShowDatePicker(true);
+            }}
+          >
+            <Ionicons name="calendar-outline" size={20} color={errors.dob ? 'red' : Colors.grey2} style={styles.inputIcon} />
+            <View pointerEvents="none" style={{ flex: 1 }}>
+              <TextInput
+                style={styles.input}
+                placeholder="Date of Birth (DD/MM/YYYY)"
+                value={formData.dob}
+                editable={false}
+                placeholderTextColor={Colors.grey2}
+              />
+            </View>
+          </TouchableOpacity>
+          {errors.dob ? <Text style={styles.errorText}>{errors.dob}</Text> : null}
+
+          {showDatePicker && Platform.OS === 'android' && (
+            <DateTimePicker
+              value={formData.dob ? new Date(Number(formData.dob.split('/')[2]), Number(formData.dob.split('/')[1]) - 1, Number(formData.dob.split('/')[0])) : new Date(2000, 0, 1)}
+              mode="date"
+              display="default"
+              onChange={(event, selectedDate) => {
+                setShowDatePicker(false);
+                if (selectedDate) {
+                  const day = String(selectedDate.getDate()).padStart(2, '0');
+                  const month = String(selectedDate.getMonth() + 1).padStart(2, '0');
+                  const year = selectedDate.getFullYear();
+                  updateForm('dob', `${day}/${month}/${year}`);
+                }
+              }}
+            />
+          )}
+
+          {showDatePicker && Platform.OS === 'ios' && (
+            <Modal transparent={true} animationType="none">
+              <TouchableWithoutFeedback onPress={() => setShowDatePicker(false)}>
+                <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.5)' }}>
+                  <TouchableWithoutFeedback onPress={(e) => e.stopPropagation()}>
+                    <View style={{ backgroundColor: 'white', padding: 20, borderTopLeftRadius: 20, borderTopRightRadius: 20 }}>
+                      <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginBottom: 10 }}>
+                        <TouchableOpacity onPress={() => {
+                          setShowDatePicker(false);
+                          const day = String(pendingDate.getDate()).padStart(2, '0');
+                          const month = String(pendingDate.getMonth() + 1).padStart(2, '0');
+                          const year = pendingDate.getFullYear();
+                          updateForm('dob', `${day}/${month}/${year}`);
+                        }}>
+                          <Text style={{ color: Colors.primary, fontFamily: 'sora_sbold', fontSize: 16 }}>Done</Text>
+                        </TouchableOpacity>
+                      </View>
+                      <DateTimePicker
+                        value={pendingDate}
+                        mode="date"
+                        display="spinner"
+                        themeVariant="light"
+                        style={{ height: 200 }}
+                        onChange={(event, selectedDate) => {
+                          if (selectedDate) {
+                            setPendingDate(selectedDate);
+                          }
+                        }}
+                      />
+                    </View>
+                  </TouchableWithoutFeedback>
+                </View>
+              </TouchableWithoutFeedback>
+            </Modal>
+          )}
+
+          <View style={styles.vehicleTypeContainer}>
+            {['Male', 'Female', 'Other'].map((type) => (
+              <TouchableOpacity
+                key={type}
+                style={[
+                  styles.typeSelector,
+                  formData.gender === type && styles.typeSelectorActive
+                ]}
+                onPress={() => updateForm('gender', type)}
+              >
+                <Text style={[
+                  styles.typeText,
+                  formData.gender === type && styles.typeTextActive
+                ]}>{type}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+
           <View style={[styles.inputContainer, errors.mobile ? styles.inputError : null]}>
             <Ionicons name="call-outline" size={20} color={errors.mobile ? 'red' : Colors.grey2} style={styles.inputIcon} />
             <TextInput
@@ -190,20 +384,6 @@ export default function Register() {
           </View>
           {errors.mobile ? <Text style={styles.errorText}>{errors.mobile}</Text> : null}
 
-          <View style={[styles.inputContainer, errors.aadhaarNumber ? styles.inputError : null]}>
-            <Ionicons name="card-outline" size={20} color={errors.aadhaarNumber ? 'red' : Colors.grey2} style={styles.inputIcon} />
-            <TextInput
-              style={styles.input}
-              placeholder="Aadhaar Number"
-              value={formData.aadhaarNumber}
-              onChangeText={(text) => updateForm('aadhaarNumber', text)}
-              onBlur={() => validateField('aadhaarNumber', formData.aadhaarNumber)}
-              keyboardType="numeric"
-              maxLength={12}
-              placeholderTextColor={Colors.grey2}
-            />
-          </View>
-          {errors.aadhaarNumber ? <Text style={styles.errorText}>{errors.aadhaarNumber}</Text> : null}
 
           <Text style={styles.sectionTitle}>KYC Documents</Text>
 
@@ -218,6 +398,23 @@ export default function Register() {
             error={errors.aadhaarCardUri}
             variant="document"
           />
+
+          {formData.vehicleType !== 'Bicycle' && (
+            <>
+              <View style={{ height: 20 }} />
+              <GSUploadField
+                label="Driving License Upload"
+                hint="Upload a clear photo of your Driving License"
+                value={drivingLicenseUri}
+                onChange={(uri) => {
+                  setDrivingLicenseUri(uri);
+                  setErrors((prev: any) => ({ ...prev, drivingLicenseUri: '' }));
+                }}
+                error={errors.drivingLicenseUri}
+                variant="document"
+              />
+            </>
+          )}
 
           <View style={{ height: 20 }} />
 

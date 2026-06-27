@@ -7,6 +7,8 @@
 
 import { Platform } from 'react-native';
 
+import Constants from 'expo-constants';
+
 export interface AadhaarDetails {
   name: string;
   dateOfBirth: string;
@@ -15,7 +17,9 @@ export interface AadhaarDetails {
   photoUri: string | null;
 }
 
-const BACKEND_URL = Platform.OS === 'android' ? 'http://10.0.2.2:8000' : 'http://localhost:8000';
+const debuggerHost = Constants.expoConfig?.hostUri;
+const localhost = debuggerHost ? debuggerHost.split(':')[0] : (Platform.OS === 'android' ? '10.0.2.2' : 'localhost');
+export const BACKEND_URL = `http://${localhost}:8000`;
 
 export const KYCService = {
   /**

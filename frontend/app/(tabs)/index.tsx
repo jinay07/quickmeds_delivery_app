@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, FlatList, TouchableOpacity, Switch, Alert, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, FlatList, TouchableOpacity, Switch, Alert, ActivityIndicator, Modal, TextInput } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Colors from '../../constants/Colors';
 import { useAuth } from '../../contexts/AuthContext';
@@ -13,6 +13,9 @@ export default function Home() {
   const [isOnline, setIsOnline] = useState(userData?.isOnline || false);
   const [activeOrders, setActiveOrders] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [otpModalVisible, setOtpModalVisible] = useState(false);
+  const [currentOrderForOtp, setCurrentOrderForOtp] = useState<any>(null);
+  const [enteredOtp, setEnteredOtp] = useState('');
 
   useEffect(() => {
     if (!currentUser) return;
@@ -97,15 +100,20 @@ export default function Home() {
         ]
       );
     } else if (order.status === 'Picked Up') {
-      // Typically we would ask for OTP here, but we will simplify for now
-      Alert.alert(
-        "Confirm Delivery",
-        "Have you handed over the order to the customer?",
-        [
-          { text: "Cancel", style: "cancel" },
-          { text: "Mark Delivered", onPress: () => updateOrderStatus(order, 'Delivered') }
-        ]
-      );
+      setCurrentOrderForOtp(order);
+      setEnteredOtp('');
+      setOtpModalVisible(true);
+    }
+  };
+
+  const handleVerifyOtp = () => {
+    if (currentOrderForOtp && enteredOtp === currentOrderForOtp.deliveryPin) {
+      updateOrderStatus(currentOrderForOtp, 'Delivered');
+      setOtpModalVisible(false);
+      setEnteredOtp('');
+      setCurrentOrderForOtp(null);
+    } else {
+      Alert.alert('Invalid OTP', 'The OTP entered is incorrect. Please ask the customer for the correct PIN.');
     }
   };
 
@@ -123,9 +131,9 @@ export default function Home() {
           <Ionicons name="storefront-outline" size={20} color={Colors.primary} />
           <View style={styles.locationTextContainer}>
             <Text style={styles.locationTitle}>Pickup from</Text>
-            <Text style={styles.locationAddress} numberOfLines={2}>
-              {/* Assuming we have pharmacy details or we just use a generic address for now */}
-              Pharmacy Address
+            <Text style={styles.locationAddress}>
+              {item.pharmacyName || 'QuickMeds Pharmacy'}
+              {item.pharmacyAddress ? `\n${item.pharmacyAddress}` : ''}
             </Text>
           </View>
         </View>
@@ -136,8 +144,14 @@ export default function Home() {
           <Ionicons name="location-outline" size={20} color={Colors.error} />
           <View style={styles.locationTextContainer}>
             <Text style={styles.locationTitle}>Deliver to</Text>
-            <Text style={styles.locationAddress} numberOfLines={2}>
-              {item.deliveryAddress?.houseNo}, {item.deliveryAddress?.landmark}
+            <Text style={styles.locationAddress}>
+              {item.deliveryAddress?.houseNo ? `${item.deliveryAddress.houseNo}, ` : ''}
+              {item.deliveryAddress?.street ? `${item.deliveryAddress.street}, ` : ''}
+              {item.deliveryAddress?.locality ? `${item.deliveryAddress.locality}, ` : ''}
+              {item.deliveryAddress?.landmark ? `${item.deliveryAddress.landmark}, ` : ''}
+              {item.deliveryAddress?.city ? `${item.deliveryAddress.city}, ` : ''}
+              {item.deliveryAddress?.state ? `${item.deliveryAddress.state} - ` : ''}
+              {item.deliveryAddress?.pincode || ''}
             </Text>
             <Text style={styles.customerName}>{item.deliveryAddress?.name} • {item.deliveryAddress?.mobile}</Text>
           </View>
@@ -163,7 +177,7 @@ export default function Home() {
   );
 
   return (
-    <View style={styles.container}>
+    <SafeAreaView edges={['top', 'left', 'right']} style={styles.container}>
       <View style={styles.statusHeader}>
         <View>
           <Text style={styles.statusTitle}>
@@ -204,28 +218,65 @@ export default function Home() {
           showsVerticalScrollIndicator={false}
         />
       )}
-    </View>
+
+      {/* OTP Modal */}
+      <Modal
+        visible={otpModalVisible}
+        transparent={true}
+        animationType="slide"
+        onRequestClose={() => setOtpModalVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <Text style={styles.modalTitle}>Enter Customer PIN</Text>
+            <Text style={styles.modalSubtitle}>Ask the customer for the 4-digit PIN to confirm delivery.</Text>
+            
+            <TextInput
+              style={styles.otpInput}
+              keyboardType="number-pad"
+              maxLength={4}
+              value={enteredOtp}
+              onChangeText={setEnteredOtp}
+              placeholder="0000"
+              placeholderTextColor="#999"
+              autoFocus
+            />
+
+            <View style={styles.modalActions}>
+              <TouchableOpacity 
+                style={styles.modalBtnCancel} 
+                onPress={() => setOtpModalVisible(false)}
+              >
+                <Text style={styles.modalBtnCancelText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity 
+                style={[styles.modalBtnConfirm, enteredOtp.length !== 4 && { opacity: 0.5 }]} 
+                onPress={handleVerifyOtp}
+                disabled={enteredOtp.length !== 4}
+              >
+                <Text style={styles.modalBtnConfirmText}>Verify & Deliver</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F9FAFB',
+    backgroundColor: '#fff',
   },
   statusHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    backgroundColor: 'white',
+    backgroundColor: '#fff',
     padding: 20,
     borderBottomWidth: 1,
-    borderBottomColor: Colors.grey,
-    elevation: 2,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 3,
+    borderBottomColor: '#eee',
   },
   statusTitle: {
     fontFamily: 'sora_sbold',
@@ -378,5 +429,74 @@ const styles = StyleSheet.create({
     color: Colors.textLight,
     textAlign: 'center',
     lineHeight: 22,
+    paddingHorizontal: 20,
   },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  modalContent: {
+    backgroundColor: 'white',
+    borderRadius: 16,
+    padding: 24,
+    width: '100%',
+    alignItems: 'center',
+  },
+  modalTitle: {
+    fontFamily: 'sora_sbold',
+    fontSize: 20,
+    color: Colors.textDark,
+    marginBottom: 8,
+  },
+  modalSubtitle: {
+    fontFamily: 'sora',
+    fontSize: 14,
+    color: Colors.textLight,
+    textAlign: 'center',
+    marginBottom: 24,
+  },
+  otpInput: {
+    backgroundColor: '#F5F5F5',
+    borderRadius: 12,
+    fontSize: 32,
+    fontFamily: 'sora_sbold',
+    textAlign: 'center',
+    paddingVertical: 16,
+    width: '100%',
+    marginBottom: 24,
+    letterSpacing: 8,
+  },
+  modalActions: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    width: '100%',
+    gap: 12,
+  },
+  modalBtnCancel: {
+    flex: 1,
+    paddingVertical: 14,
+    borderRadius: 8,
+    backgroundColor: '#F5F5F5',
+    alignItems: 'center',
+  },
+  modalBtnCancelText: {
+    fontFamily: 'sora_sbold',
+    color: Colors.textDark,
+    fontSize: 16,
+  },
+  modalBtnConfirm: {
+    flex: 1,
+    paddingVertical: 14,
+    borderRadius: 8,
+    backgroundColor: Colors.success,
+    alignItems: 'center',
+  },
+  modalBtnConfirmText: {
+    fontFamily: 'sora_sbold',
+    color: 'white',
+    fontSize: 16,
+  }
 });

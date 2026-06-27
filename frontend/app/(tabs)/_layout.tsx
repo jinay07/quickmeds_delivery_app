@@ -1,34 +1,35 @@
 import { Tabs } from 'expo-router';
 import Colors from '../../constants/Colors';
-import { Ionicons } from '@expo/vector-icons';
-import { View, StyleSheet, Platform } from 'react-native';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { Platform, Text } from 'react-native';
 
 export default function TabLayout() {
   return (
     <Tabs
       screenOptions={{
-        headerShown: true,
-        headerStyle: {
-          backgroundColor: Colors.primary,
-        },
-        headerTintColor: '#fff',
-        headerTitleStyle: {
-          fontFamily: 'sora_sbold',
-          fontSize: 18,
-        },
+        headerShown: false,
         tabBarActiveTintColor: Colors.primary,
-        tabBarInactiveTintColor: Colors.grey2,
-        tabBarStyle: styles.tabBar,
-        tabBarLabelStyle: styles.tabBarLabel,
+        tabBarInactiveTintColor: 'gray',
+        tabBarStyle: {
+          height: Platform.OS === 'android' ? 95 : 80,
+          paddingBottom: Platform.OS === 'android' ? 35 : 10,
+          paddingTop: Platform.OS === 'android' ? 3 : 5,
+          backgroundColor: '#fff',
+          borderTopWidth: 1,
+          borderTopColor: '#eee',
+        },
+        // Reset the navigation state when switching tabs
+        unmountOnBlur: true
       }}>
       <Tabs.Screen
         name="index"
         options={{
           title: 'Deliveries',
-          tabBarIcon: ({ color, focused }) => (
-            <View style={[styles.iconContainer, focused && styles.activeIconContainer]}>
-              <Ionicons name={focused ? "bicycle" : "bicycle-outline"} size={24} color={color} />
-            </View>
+          tabBarLabel: ({ focused }) => (
+            <Text style={{ color: focused ? Colors.primary : 'gray', fontSize: 11, fontWeight: focused ? '600' : '500', marginTop: Platform.OS === 'android' ? -4 : 0 }}>Deliveries</Text>
+          ),
+          tabBarIcon: ({ color, size }) => (
+            <MaterialCommunityIcons name="moped" size={Platform.OS === 'ios' ? 28 : size} color={color} />
           ),
         }}
       />
@@ -36,10 +37,11 @@ export default function TabLayout() {
         name="earnings"
         options={{
           title: 'Earnings',
-          tabBarIcon: ({ color, focused }) => (
-            <View style={[styles.iconContainer, focused && styles.activeIconContainer]}>
-              <Ionicons name={focused ? "wallet" : "wallet-outline"} size={24} color={color} />
-            </View>
+          tabBarLabel: ({ focused }) => (
+            <Text style={{ color: focused ? Colors.primary : 'gray', fontSize: 11, fontWeight: focused ? '600' : '500', marginTop: Platform.OS === 'android' ? -4 : 0 }}>Earnings</Text>
+          ),
+          tabBarIcon: ({ color, size }) => (
+            <MaterialCommunityIcons name="wallet" size={Platform.OS === 'ios' ? 28 : size} color={color} />
           ),
         }}
       />
@@ -47,42 +49,14 @@ export default function TabLayout() {
         name="profile"
         options={{
           title: 'Profile',
-          tabBarIcon: ({ color, focused }) => (
-            <View style={[styles.iconContainer, focused && styles.activeIconContainer]}>
-              <Ionicons name={focused ? "person" : "person-outline"} size={24} color={color} />
-            </View>
+          tabBarLabel: ({ focused }) => (
+            <Text style={{ color: focused ? Colors.primary : 'gray', fontSize: 11, fontWeight: focused ? '600' : '500', marginTop: Platform.OS === 'android' ? -4 : 0 }}>Profile</Text>
+          ),
+          tabBarIcon: ({ color, size }) => (
+            <MaterialCommunityIcons name="account" size={Platform.OS === 'ios' ? 28 : size} color={color} />
           ),
         }}
       />
     </Tabs>
   );
 }
-
-const styles = StyleSheet.create({
-  tabBar: {
-    backgroundColor: '#fff',
-    borderTopWidth: 0,
-    elevation: 10,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: -3 },
-    shadowOpacity: 0.1,
-    shadowRadius: 3,
-    height: Platform.OS === 'ios' ? 88 : 60,
-    paddingBottom: Platform.OS === 'ios' ? 28 : 8,
-    paddingTop: 8,
-  },
-  tabBarLabel: {
-    fontFamily: 'sora',
-    fontSize: 10,
-    marginTop: 2,
-  },
-  iconContainer: {
-    padding: 8,
-    borderRadius: 20,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  activeIconContainer: {
-    backgroundColor: Colors.primary + '15',
-  },
-});
